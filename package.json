@@ -1,0 +1,28 @@
+{
+  "name": "@forksai/flare",
+  "version": "0.1.0",
+  "description": "FLARE: the FORKSAI Learning Adaptive Reasoning Engine. A spaced repetition scheduler built on the FSRS-6 memory model, with its own per-learner optimizer and an evaluation harness.",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "bench": "node bench/run.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "spaced-repetition",
+    "fsrs",
+    "flashcards",
+    "scheduler",
+    "memory"
+  ],
+  "license": "MIT"
+}
