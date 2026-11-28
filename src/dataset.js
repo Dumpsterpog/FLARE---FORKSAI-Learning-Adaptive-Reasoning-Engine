@@ -47,11 +47,16 @@ export function buildDataset(reviews, { timezoneOffsetMinutes = 0 } = {}) {
   return { cards, reviews: total, scored, skipped, firstDay, lastDay };
 }
 
-function makeCard(id, days, ratings) {
+// `elapsed` defaults to the gaps between the days; it is given when "days"
+// only orders the reviews (the FSRS benchmark's protocol, bench/fsrs/).
+export function makeCard(id, days, ratings, elapsed) {
   const n = days.length;
-  const elapsed = new Int32Array(n);
-  for (let i = 1; i < n; i++) elapsed[i] = days[i] - days[i - 1];
-  return { id, n, days: Int32Array.from(days), ratings: Uint8Array.from(ratings), elapsed };
+  let gaps = elapsed ? Int32Array.from(elapsed) : null;
+  if (!gaps) {
+    gaps = new Int32Array(n);
+    for (let i = 1; i < n; i++) gaps[i] = days[i] - days[i - 1];
+  }
+  return { id, n, days: Int32Array.from(days), ratings: Uint8Array.from(ratings), elapsed: gaps };
 }
 
 // A review is scored (its recall predicted and compared) when it is not the
@@ -69,7 +74,7 @@ export function truncateDataset(ds, beforeDay) {
   for (const c of ds.cards) {
     let k = 0;
     while (k < c.n && c.days[k] < beforeDay) k++;
-    if (k) cards.push(makeCard(c.id, Array.from(c.days.subarray(0, k)), Array.from(c.ratings.subarray(0, k))));
+    if (k) cards.push({ ...c, ...makeCard(c.id, c.days.subarray(0, k), c.ratings.subarray(0, k), c.elapsed.subarray(0, k)) });
   }
   let reviews = 0;
   let scored = 0;

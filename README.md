@@ -2,7 +2,7 @@
 
 A spaced repetition engine: it decides when each flashcard should come back so you review it just before you would forget it.
 
-FLARE uses the FSRS-6 memory model (the Free Spaced Repetition Scheduler, by [open-spaced-repetition](https://github.com/open-spaced-repetition)) and adds its own optimizer that fits the model to each learner's review history, an evaluator that scores predictions the way the [FSRS benchmark](https://github.com/open-spaced-repetition/srs-benchmark) does, and a simulator to test it all without anyone's data. No dependencies.
+FLARE uses the FSRS-6 memory model (the Free Spaced Repetition Scheduler, by [open-spaced-repetition](https://github.com/open-spaced-repetition)) and adds its own optimizer that fits the model to each learner's review history, an evaluator that scores predictions the way the [FSRS benchmark](https://github.com/open-spaced-repetition/srs-benchmark) does, and a simulator to test it all without anyone's data. No dependencies (the benchmark's Anki reader is a dev dependency only).
 
 ## Results
 
@@ -15,7 +15,21 @@ Each learner's history is cut at 70% of its days. Every model is fitted on the r
 | **FLARE, fitted to the learner** | **0.3503** | **0.562** |
 | The learners' true weights (the best possible) | 0.3487 | 0.577 |
 
-These are simulated learners, so the numbers show FLARE learns what it should, not how it does on real people. To score it on real histories, export them as a CSV and run `npm run bench -- --csv reviews.csv`.
+These are simulated learners, so the numbers show FLARE learns what it should, not how it does on real people. To score it on real histories, export them as a CSV and run `npm run bench -- --csv reviews.csv`, or use the Anki dataset below.
+
+### Scoring on real Anki users
+
+The FSRS project's [anki-revlogs-10k](https://huggingface.co/datasets/open-spaced-repetition/anki-revlogs-10k) holds the review histories of 10,000 Anki users. It is free but gated: sign in to Hugging Face, accept the dataset's terms on its page, and make a read token in your Hugging Face settings. Then:
+
+```bash
+npm install                              # the parquet reader, used only by the benchmark
+HF_TOKEN=hf_... npm run anki:download -- --users 100   # PowerShell: $env:HF_TOKEN="hf_..."
+npm run bench:anki
+```
+
+The files go to `data/anki/` and each learner's scores to `data/results/`; git ignores both, and the dataset's licence does not allow passing the data on. Cards whose history began before the export are left out, as the FSRS benchmark does. Options: `--limit 50` scores the first 50 users, `--max-reviews 100000` skips larger ones (they take minutes each), `--workers 4` sets how many run side by side.
+
+This compares FLARE with FSRS-6's default weights on the same split. It is not the FSRS leaderboard's protocol, so its numbers are not comparable with the leaderboard's.
 
 ## Use
 
@@ -59,7 +73,8 @@ It needs at least 100 reviews made on a later day than the card's last one; with
 | `src/metrics.js`, `src/evaluate.js` | Log loss, RMSE (bins), AUC, and the train-on-the-past comparison |
 | `src/simulate.js` | Simulated learners |
 | `src/adapters.js` | FORKSAI review logs and CSV files |
-| `bench/run.js` | The benchmark |
+| `bench/run.js`, `bench/learner.js` | The benchmark |
+| `bench/anki/` | Downloading and reading the Anki dataset |
 | `test/` | Tests (`npm test`), including a check that FLARE matches FORKSAI's current scheduler exactly |
 | `scheduler/`, `engine/`, `ai/`, `shared/` | Copies of FORKSAI's current study code, for reference. `engine/` and `ai/` need the rest of the FORKSAI app to run |
 

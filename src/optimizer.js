@@ -23,7 +23,7 @@
 import { DEFAULT_PARAMS, LOWER_BOUNDS, UPPER_BOUNDS, normalizeParams, clipParams, S_MIN } from "./params.js";
 import { forgettingCurve } from "./memory.js";
 import { buildDataset, isDataset, truncateDataset } from "./dataset.js";
-import { datasetLoss } from "./replay.js";
+import { datasetLoss, withRecency } from "./replay.js";
 import { mulberry32, shuffle } from "./random.js";
 import { fitScale } from "./scale.js";
 
@@ -98,7 +98,7 @@ function penalizedLoss(cards, w, start, priorWeight) {
 function train(cards, w0, start, { epochs, batchCards, learningRate, priorWeight, rng, onEpoch, validate, patience }) {
   const trainScored = datasetLoss(cards, start).n;
   const objective = (batch, w) => {
-    const { loss, n } = datasetLoss(batch, w);
+    const { loss, n } = datasetLoss(batch, w, { weighted: true });
     return (n ? loss : 0) + priorTerm(w, start, priorWeight, trainScored);
   };
   const totalSteps = Math.max(1, epochs * Math.ceil(cards.length / batchCards));
@@ -144,6 +144,22 @@ function train(cards, w0, start, { epochs, batchCards, learningRate, priorWeight
   return validate ? best : { w, epoch: ran };
 }
 
+// The default weights with only the one number fitted: what a learner gets
+// when their own weights would not predict them better.
+function scaleOnlyFit(cards, start, ds, validation) {
+  const params = Array.from(start);
+  return {
+    params,
+    scale: Math.round(fitScale(cards, params).scale * 1000) / 1000,
+    fitted: true,
+    mode: "scale",
+    reviews: ds.scored,
+    epochs: 0,
+    validation,
+    loss: { default: datasetLoss(cards, start).loss, fitted: datasetLoss(cards, start).loss },
+  };
+}
+
 export function optimize(input, options = {}) {
   const {
     params = DEFAULT_PARAMS,
@@ -155,6 +171,9 @@ export function optimize(input, options = {}) {
     patience = 4,
     seed = 7,
     minReviews = MIN_REVIEWS,
+    margin = 0,
+    fallback = "full",
+    recency = false,
     onEpoch,
   } = options;
   const ds = isDataset(input) ? input : buildDataset(input, options);
@@ -163,12 +182,15 @@ export function optimize(input, options = {}) {
     return { params: start, scale: 1, fitted: false, reason: `needs at least ${minReviews} scored reviews, has ${ds.scored}`, reviews: ds.scored };
   }
   const settings = { epochs, batchCards, learningRate, priorWeight, patience, onEpoch };
-  const cards = ds.cards.filter((c) => c.n >= 2);
+  // Recency weights (when on) are set per training set: on the early days
+  // for choosing the epochs, on the whole history for the final fit.
+  const prep = (list) => (recency ? withRecency(list) : list);
+  const cards = prep(ds.cards.filter((c) => c.n >= 2));
 
   // 1. How long to train: fit on all but the most recent days, and keep the
   //    epoch count that best predicts those days, the job the weights will do.
   const valFrom = ds.lastDay - Math.max(1, Math.round((ds.lastDay - ds.firstDay) * validationShare)) + 1;
-  const early = truncateDataset(ds, valFrom).cards.filter((c) => c.n >= 2);
+  const early = prep(truncateDataset(ds, valFrom).cards.filter((c) => c.n >= 2));
   const validate = (w) => datasetLoss(cards, w, { fromDay: valFrom }).loss;
   const canValidate = datasetLoss(cards, start, { fromDay: valFrom }).n >= 50 && datasetLoss(early, start).n >= minReviews / 2;
   let bestEpochs = epochs;
@@ -177,7 +199,16 @@ export function optimize(input, options = {}) {
     const w0 = pretrainInitialStability(early, start);
     const found = train(early, w0, start, { ...settings, rng: mulberry32(seed), validate });
     bestEpochs = found.epoch;
-    validation = { default: validate(start), fitted: found.loss, epochs: found.epoch };
+    // Full weights or only the one number: whichever, fitted on the early
+    // days, better predicts the recent ones. Judging on the history itself let
+    // weights that fit the past too closely through (Anki users, Nov 2026).
+    const onRecent = (w) => datasetLoss(cards, w, { fromDay: valFrom, scale: fitScale(early, w).scale }).loss;
+    const scaleOnly = onRecent(start);
+    const full = onRecent(found.w);
+    validation = { default: validate(start), scaleOnly, fitted: full, epochs: found.epoch };
+    if (!(full < scaleOnly * (1 - margin))) return scaleOnlyFit(cards, start, ds, validation);
+  } else if (fallback === "scale") {
+    return scaleOnlyFit(cards, start, ds, null);
   }
 
   // 2. The final weights: the whole history, for that many epochs.
@@ -197,6 +228,7 @@ export function optimize(input, options = {}) {
     params: fitted,
     scale,
     fitted: true,
+    mode: "full",
     reviews: ds.scored,
     epochs: bestEpochs,
     validation,

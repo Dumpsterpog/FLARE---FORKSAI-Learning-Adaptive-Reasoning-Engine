@@ -12,7 +12,9 @@
   ],
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
-    "bench": "node bench/run.js"
+    "bench": "node bench/run.js",
+    "anki:download": "node bench/anki/download.js",
+    "bench:anki": "node bench/run.js --anki data/anki"
   },
   "engines": {
     "node": ">=18"
@@ -24,5 +26,9 @@
     "scheduler",
     "memory"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "hyparquet": "1.32.0",
+    "hyparquet-compressors": "1.1.2"
+  }
 }

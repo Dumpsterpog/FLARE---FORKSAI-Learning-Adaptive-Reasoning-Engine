@@ -1,0 +1,3 @@
+node_modules/
+# Downloaded review data (the Anki dataset may not be passed on) and results
+data/

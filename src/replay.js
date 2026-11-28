@@ -21,16 +21,36 @@ export function replay(cards, w, visit, { fromDay = -Infinity, toDay = Infinity,
   }
 }
 
-// Mean binary cross-entropy (log loss) of the predictions.
+// Mean binary cross-entropy (log loss) of the predictions. With
+// `weighted`, each review counts by its card's `wt` (recency weights).
 export function datasetLoss(cards, w, opts) {
   let sum = 0;
+  let total = 0;
   let n = 0;
-  replay(cards, w, (p, recalled) => {
+  const weighted = Boolean(opts?.weighted);
+  replay(cards, w, (p, recalled, c, i) => {
     const q = Math.min(1 - EPS, Math.max(EPS, p));
-    sum -= recalled ? Math.log(q) : Math.log(1 - q);
+    const k = weighted && c.wt ? c.wt[i] : 1;
+    sum -= k * (recalled ? Math.log(q) : Math.log(1 - q));
+    total += k;
     n++;
   }, opts);
-  return { loss: n ? sum / n : NaN, n };
+  return { loss: n ? sum / total : NaN, n };
+}
+
+// Recency weights, as the FSRS benchmark's FSRS-6: the scored reviews in time
+// order count from 0.25 (the oldest) up to 1 (the newest), along 0.25 + 0.75 x^3.
+export function withRecency(cards) {
+  const days = [];
+  for (const c of cards) for (let i = 1; i < c.n; i++) if (c.elapsed[i] >= 1) days.push(c.days[i]);
+  days.sort((a, b) => a - b);
+  const last = Math.max(1, days.length - 1);
+  const rank = (d) => { let lo = 0; let hi = days.length; while (lo < hi) { const m = (lo + hi) >> 1; if (days[m] < d) lo = m + 1; else hi = m; } return lo; };
+  return cards.map((c) => {
+    const wt = new Float32Array(c.n).fill(1);
+    for (let i = 1; i < c.n; i++) if (c.elapsed[i] >= 1) wt[i] = 0.25 + 0.75 * (rank(c.days[i]) / last) ** 3;
+    return { ...c, wt };
+  });
 }
 
 export function predictions(cards, w, opts) {

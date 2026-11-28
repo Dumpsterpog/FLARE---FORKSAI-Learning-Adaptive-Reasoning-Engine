@@ -7,7 +7,7 @@ export {
 } from "./memory.js";
 export { createScheduler } from "./scheduler.js";
 export { buildDataset, truncateDataset } from "./dataset.js";
-export { replay, datasetLoss, predictions } from "./replay.js";
+export { replay, datasetLoss, predictions, withRecency } from "./replay.js";
 export { optimize, pretrainInitialStability } from "./optimizer.js";
 export { fitScale } from "./scale.js";
 export { logLoss, rmseBins, auc, scorePredictions } from "./metrics.js";
