@@ -29,7 +29,27 @@ npm run bench:anki
 
 The files go to `data/anki/` and each learner's scores to `data/results/`; git ignores both, and the dataset's licence does not allow passing the data on. Cards whose history began before the export are left out, as the FSRS benchmark does. Options: `--limit 50` scores the first 50 users, `--max-reviews 100000` skips larger ones (they take minutes each), `--workers 4` sets how many run side by side.
 
-This compares FLARE with FSRS-6's default weights on the same split. It is not the FSRS leaderboard's protocol, so its numbers are not comparable with the leaderboard's.
+This compares FLARE with FSRS-6's default weights on the same split. It is not the FSRS leaderboard's protocol, so its numbers are not comparable with the leaderboard's. On the first 100 users (95 scored), FLARE's log loss was 0.4166 against 0.4416 for the default weights and 0.4234 for the one-number fit.
+
+### Against FSRS-6 on the FSRS benchmark's own protocol
+
+`bench/fsrs/` scores FLARE exactly as the [FSRS benchmark](https://github.com/open-spaced-repetition/srs-benchmark) scores FSRS-6 in its headline run: same-day reviews removed, at most 128 reviews a card, its outlier filter, five time-ordered folds (scikit-learn's TimeSeriesSplit), and its RMSE (bins). It then sets each user's result beside the benchmark's published one for FSRS-6 trained by FSRS's own optimizer (`result/FSRS-6-recency.jsonl`). For every one of the 100 users the number of reviews scored matched the benchmark's exactly, so the two are scored on the same reviews.
+
+FLARE here ran with `{ recency: true, priorWeight: 1, validationShare: 0 }`. These settings were picked on users 1 to 10, so the honest result is on users 11 to 100 (November 2026):
+
+| Model | Log loss (lower is better) | RMSE (bins) (lower is better) | AUC (higher is better) |
+|---|---|---|---|
+| FSRS-6, default weights | 0.4087 | 0.1048 | **0.6922** |
+| FSRS-6, FSRS's optimizer (published) | 0.3741 | **0.0653** | 0.6907 |
+| **FLARE** | **0.3736** | 0.0675 | 0.6887 |
+
+FLARE did better than FSRS-6 for 49 of the 90 users. The log loss gap (0.0005, with a 95% margin of ±0.003) is a tie, and FSRS-6 is slightly ahead on the other two measures: FLARE matches FSRS's optimizer but does not beat it yet. Means are over users, as in the benchmark's README.
+
+To run it: download the users as above, download `result/FSRS-6-recency.jsonl` from the benchmark into `data/fsrs/`, then
+
+```bash
+node bench/fsrs/run.js --optimizer '{"recency":true,"priorWeight":1,"validationShare":0}'
+```
 
 ## Use
 
@@ -75,6 +95,7 @@ It needs at least 100 reviews made on a later day than the card's last one; with
 | `src/adapters.js` | FORKSAI review logs and CSV files |
 | `bench/run.js`, `bench/learner.js` | The benchmark |
 | `bench/anki/` | Downloading and reading the Anki dataset |
+| `bench/fsrs/` | The FSRS benchmark's protocol, and FLARE against its published FSRS-6 results |
 | `test/` | Tests (`npm test`), including a check that FLARE matches FORKSAI's current scheduler exactly |
 | `scheduler/`, `engine/`, `ai/`, `shared/` | Copies of FORKSAI's current study code, for reference. `engine/` and `ai/` need the rest of the FORKSAI app to run |
 
