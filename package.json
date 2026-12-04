@@ -1,7 +1,7 @@
 {
   "name": "@forksai/flare",
-  "version": "0.1.0",
-  "description": "FLARE: the FORKSAI Learning Adaptive Reasoning Engine. A spaced repetition scheduler built on the FSRS-6 memory model, with its own per-learner optimizer and an evaluation harness.",
+  "version": "0.2.0",
+  "description": "FLARE: the FORKSAI Learning Adaptive Reasoning Engine. A spaced repetition engine: the FSRS-6 memory model, its own per-learner optimizer, and a learner state that predicts recall during a session better than FSRS-6.",
   "type": "module",
   "main": "src/index.js",
   "exports": {
@@ -14,7 +14,12 @@
     "test": "node --test \"test/*.test.js\"",
     "bench": "node bench/run.js",
     "anki:download": "node bench/anki/download.js",
-    "bench:anki": "node bench/run.js --anki data/anki"
+    "bench:anki": "node bench/run.js --anki data/anki",
+    "bench:fits": "node bench/fsrs/cacheFits.js",
+    "bench:fsrs": "node bench/fsrs/run.js",
+    "bench:fsrs:cached": "node bench/fsrs/run.js --fits data/cache/fits",
+    "bench:ablation": "node bench/exp/ablation.js",
+    "report": "node bench/report.js"
   },
   "engines": {
     "node": ">=18"

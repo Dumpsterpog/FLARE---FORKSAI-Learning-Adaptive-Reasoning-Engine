@@ -26,12 +26,12 @@ test("same-day reviews go, gaps are the logged days, lapses count before the rev
   assert.equal(ds.scored, 3 + 30);
 });
 
-test("recency weights rise from 0.25 to 1 and leave an unweighted loss alone", () => {
+test("recency weights rise fourfold from the oldest to the newest, average 1, and leave an unweighted loss alone", () => {
   const card = { id: "x", n: 4, days: Int32Array.from([0, 2, 5, 9]), ratings: Uint8Array.from([3, 3, 3, 1]), elapsed: Int32Array.from([0, 2, 3, 4]) };
   const [w] = withRecency([card]);
-  assert.equal(w.wt[1], 0.25);
-  assert.equal(w.wt[3], 1);
-  assert.ok(w.wt[2] > 0.25 && w.wt[2] < 1);
+  assert.ok(Math.abs(w.wt[3] / w.wt[1] - 4) < 1e-5);
+  assert.ok(w.wt[2] > w.wt[1] && w.wt[2] < w.wt[3]);
+  assert.ok(Math.abs((w.wt[1] + w.wt[2] + w.wt[3]) / 3 - 1) < 1e-5);
   assert.equal(datasetLoss([w], DEFAULT_PARAMS).loss, datasetLoss([card], DEFAULT_PARAMS).loss);
   assert.notEqual(datasetLoss([w], DEFAULT_PARAMS, { weighted: true }).loss, datasetLoss([card], DEFAULT_PARAMS).loss);
 });

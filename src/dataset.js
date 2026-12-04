@@ -6,7 +6,9 @@
 //   time: a timestamp (ms, Date or ISO string), turned into a day with
 //         the timezoneOffsetMinutes option
 // Reviews of a card on the same day keep their order (by time if given,
-// else the order they were passed in).
+// else the order they were passed in). Every review also gets its place in
+// the learner's whole history (`order`), across cards, which the learner
+// state (learner.js) replays in.
 import { isRating } from "./constants.js";
 import { toMs, dayIndex, dayFromDate } from "./time.js";
 
@@ -31,6 +33,12 @@ export function buildDataset(reviews, { timezoneOffsetMinutes = 0 } = {}) {
     byCard.get(key).push({ day, at, seq: seq++, rating });
   }
 
+  // The learner's whole history in time order: each review's rank.
+  const all = [];
+  for (const list of byCard.values()) for (const r of list) all.push(r);
+  all.sort((a, b) => a.day - b.day || a.at - b.at || a.seq - b.seq);
+  all.forEach((r, k) => { r.order = k; });
+
   const cards = [];
   let total = 0;
   let scored = 0;
@@ -38,7 +46,7 @@ export function buildDataset(reviews, { timezoneOffsetMinutes = 0 } = {}) {
   let lastDay = -Infinity;
   for (const [id, list] of byCard) {
     list.sort((a, b) => a.day - b.day || a.at - b.at || a.seq - b.seq);
-    cards.push(makeCard(id, list.map((r) => r.day), list.map((r) => r.rating)));
+    cards.push(makeCard(id, list.map((r) => r.day), list.map((r) => r.rating), undefined, list.map((r) => r.order)));
     total += list.length;
     firstDay = Math.min(firstDay, list[0].day);
     lastDay = Math.max(lastDay, list[list.length - 1].day);
@@ -49,14 +57,18 @@ export function buildDataset(reviews, { timezoneOffsetMinutes = 0 } = {}) {
 
 // `elapsed` defaults to the gaps between the days; it is given when "days"
 // only orders the reviews (the FSRS benchmark's protocol, bench/fsrs/).
-export function makeCard(id, days, ratings, elapsed) {
+// `order` places each review in the learner's whole history; it defaults to
+// the day, which orders reviews on different days and leaves a day's own
+// reviews tied.
+export function makeCard(id, days, ratings, elapsed, order) {
   const n = days.length;
   let gaps = elapsed ? Int32Array.from(elapsed) : null;
   if (!gaps) {
     gaps = new Int32Array(n);
     for (let i = 1; i < n; i++) gaps[i] = days[i] - days[i - 1];
   }
-  return { id, n, days: Int32Array.from(days), ratings: Uint8Array.from(ratings), elapsed: gaps };
+  const ord = Float64Array.from(order ?? days);
+  return { id, n, days: Int32Array.from(days), ratings: Uint8Array.from(ratings), elapsed: gaps, order: ord };
 }
 
 // A review is scored (its recall predicted and compared) when it is not the
@@ -74,7 +86,7 @@ export function truncateDataset(ds, beforeDay) {
   for (const c of ds.cards) {
     let k = 0;
     while (k < c.n && c.days[k] < beforeDay) k++;
-    if (k) cards.push({ ...c, ...makeCard(c.id, c.days.subarray(0, k), c.ratings.subarray(0, k), c.elapsed.subarray(0, k)) });
+    if (k) cards.push({ ...c, ...makeCard(c.id, c.days.subarray(0, k), c.ratings.subarray(0, k), c.elapsed.subarray(0, k), (c.order ?? c.days).subarray(0, k)) });
   }
   let reviews = 0;
   let scored = 0;

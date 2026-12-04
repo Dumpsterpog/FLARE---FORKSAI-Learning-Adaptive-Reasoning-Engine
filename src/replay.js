@@ -39,16 +39,22 @@ export function datasetLoss(cards, w, opts) {
 }
 
 // Recency weights, as the FSRS benchmark's FSRS-6: the scored reviews in time
-// order count from 0.25 (the oldest) up to 1 (the newest), along 0.25 + 0.75 x^3.
+// order count in proportion to 0.25 + 0.75 x^3, from the oldest (x = 0) to the
+// newest (x = 1). They are scaled to average 1, so a weighted sum is on the
+// same scale as a plain one and a prior keeps its strength against it.
 export function withRecency(cards) {
   const days = [];
   for (const c of cards) for (let i = 1; i < c.n; i++) if (c.elapsed[i] >= 1) days.push(c.days[i]);
   days.sort((a, b) => a - b);
   const last = Math.max(1, days.length - 1);
   const rank = (d) => { let lo = 0; let hi = days.length; while (lo < hi) { const m = (lo + hi) >> 1; if (days[m] < d) lo = m + 1; else hi = m; } return lo; };
+  const raw = (d) => 0.25 + 0.75 * (rank(d) / last) ** 3;
+  let mean = 0;
+  for (const d of days) mean += raw(d);
+  mean = days.length ? mean / days.length : 1;
   return cards.map((c) => {
     const wt = new Float32Array(c.n).fill(1);
-    for (let i = 1; i < c.n; i++) if (c.elapsed[i] >= 1) wt[i] = 0.25 + 0.75 * (rank(c.days[i]) / last) ** 3;
+    for (let i = 1; i < c.n; i++) if (c.elapsed[i] >= 1) wt[i] = raw(c.days[i]) / mean;
     return { ...c, wt };
   });
 }

@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { DEFAULT_PARAMS, optimize, fitScale, truncateDataset, replay, auc } from "../../src/index.js";
+import { DEFAULT_PARAMS, optimize, fitScale, truncateDataset, replay, auc, fitCorrection, replayLearner, applyCorrection } from "../../src/index.js";
 import { preprocess, timeSeriesFolds, rmseBins } from "./protocol.js";
 
 const EPS = 1e-15;
@@ -22,14 +22,20 @@ function score(rows) {
   return { LogLoss: ll / rows.length, "RMSE(bins)": rmseBins(rows), AUC: auc(rows.map((r) => r.p), rows.map((r) => r.y)), size: rows.length };
 }
 
-// Each model is fitted on a fold's past and predicts its test block.
+// Each model is fitted on a fold's past and predicts its test block. FLARE
+// is scored twice: whole, and with its memory model alone (no learner state),
+// so the learner state's share of the gain shows.
 const MODELS = {
   "FSRS-6 default": () => ({ w: DEFAULT_PARAMS, scale: 1 }),
   "One-number fit": (train) => ({ w: DEFAULT_PARAMS, scale: fitScale(train.cards).scale }),
-  FLARE: (train, opt) => { const r = optimize(train, opt); return { w: r.params, scale: r.scale }; },
+  "FLARE memory only": (train, opt, cached) => (cached ? { w: cached.w, scale: cached.scale } : (({ params, scale }) => ({ w: params, scale }))(optimize(train, { ...opt, learner: false }))),
+  FLARE: (train, opt, cached) => {
+    if (!cached) { const r = optimize(train, opt); return { w: r.params, scale: r.scale, correction: r.correction }; }
+    return { w: cached.w, scale: cached.scale, correction: fitCorrection(train.cards, cached.w, { scale: cached.scale }) };
+  },
 };
 
-export async function scoreUser(file, optimizer) {
+export async function scoreUser(file, optimizer, fitsDir) {
   const { parquetReadObjects } = await import("hyparquet");
   const { compressors } = await import("hyparquet-compressors");
   const buf = fs.readFileSync(file);
@@ -37,15 +43,25 @@ export async function scoreUser(file, optimizer) {
   const ds = preprocess(rows);
   if (!ds || ds.scored < 6) return null;
   const folds = timeSeriesFolds(ds.order);
+  // Weights saved by cacheFits.js for these folds, when given: the same
+  // weights optimize() returns (it is deterministic), without the wait.
+  let cached = null;
+  const user = path.basename(file).replace(".parquet", "");
+  if (fitsDir && fs.existsSync(path.join(fitsDir, `${user}.json`))) cached = JSON.parse(fs.readFileSync(path.join(fitsDir, `${user}.json`), "utf8")).folds;
   const out = {};
   for (const [name, fit] of Object.entries(MODELS)) {
     const preds = [];
-    for (const f of folds) {
-      const { w, scale } = fit(truncateDataset(ds, f.trainBefore), optimizer);
-      replay(ds.cards, w, (p, recalled, c, i) => {
-        preds.push({ p, y: recalled ? 1 : 0, t: c.elapsed[i], i: c.binI[i], lapse: c.binLapse[i] });
-      }, { fromDay: f.testFrom, toDay: f.testBefore, scale });
-    }
+    folds.forEach((f, k) => {
+      const { w, scale, correction } = fit(truncateDataset(ds, f.trainBefore), optimizer, cached?.[k]);
+      const push = (p, c, i) => preds.push({ p, y: c.ratings[i] > 1 ? 1 : 0, t: c.elapsed[i], i: c.binI[i], lapse: c.binLapse[i] });
+      if (correction !== undefined) {
+        // The learner state is replayed over the whole history up to the
+        // test block's end; only the test block is scored.
+        replayLearner(ds.cards, w, (r) => push(applyCorrection(r.p, r.averages, correction), r.card, r.i), { scale, fromOrder: f.testFrom, toOrder: f.testBefore });
+      } else {
+        replay(ds.cards, w, (p, _recalled, c, i) => push(p, c, i), { fromDay: f.testFrom, toDay: f.testBefore, scale });
+      }
+    });
     out[name] = score(preds);
   }
   return out;
@@ -55,7 +71,7 @@ if (!isMainThread) {
   parentPort.on("message", async ({ file, user }) => {
     const started = Date.now();
     try {
-      parentPort.postMessage({ user, results: await scoreUser(file, workerData.optimizer), seconds: (Date.now() - started) / 1000 });
+      parentPort.postMessage({ user, results: await scoreUser(file, workerData.optimizer, workerData.fits), seconds: (Date.now() - started) / 1000 });
     } catch (e) {
       parentPort.postMessage({ user, error: e.message });
     }
@@ -68,6 +84,8 @@ if (!isMainThread) {
   const limit = Number(arg("limit", Infinity));
   const workers = Math.max(1, Number(arg("workers", Math.max(1, os.cpus().length - 1))));
   const optimizer = arg("optimizer") ? JSON.parse(arg("optimizer")) : undefined;
+  const fits = arg("fits", null);
+  const only = arg("users") ? new Set(arg("users").split(",").flatMap((x) => { const [a, b] = x.split("-").map(Number); return b ? Array.from({ length: b - a + 1 }, (_, k) => a + k) : [a]; })) : null;
 
   // The published results write NaN, which JSON does not allow.
   const fsrs = new Map(fs.readFileSync(fsrsFile, "utf8").trim().split("\n")
@@ -75,7 +93,7 @@ if (!isMainThread) {
 
   const jobs = fs.readdirSync(ankiDir).filter((f) => /^user_\d+\.parquet$/.test(f))
     .map((f) => ({ file: path.join(ankiDir, f), user: parseInt(f.slice(5), 10) }))
-    .filter((j) => fsrs.has(j.user))
+    .filter((j) => fsrs.has(j.user) && (!only || only.has(j.user)))
     .sort((a, b) => a.user - b.user)
     .slice(0, limit);
   fs.mkdirSync("data/results", { recursive: true });
@@ -87,7 +105,7 @@ if (!isMainThread) {
     let live = 0;
     const queue = jobs.slice();
     for (let k = 0; k < Math.min(workers, jobs.length); k++) {
-      const w = new Worker(new URL(import.meta.url), { workerData: { optimizer } });
+      const w = new Worker(new URL(import.meta.url), { workerData: { optimizer, fits } });
       live++;
       const next = () => { const j = queue.shift(); if (!j) { w.terminate(); if (--live === 0) resolve(); } else w.postMessage(j); };
       w.on("message", (m) => {

@@ -10,15 +10,17 @@ const SCALE_MAX = 2.5;
 const PRIOR_SD = 0.35;
 const EPS = 1e-6;
 
+// With `weighted`, each review counts by its card's recency weight (`wt`).
 export function fitScale(cards, w = DEFAULT_PARAMS, opts = {}) {
   const rows = [];
-  replay(cards, w, (_p, recalled, c, i, s) => rows.push({ t: c.elapsed[i], s, recalled }), opts);
+  const weighted = Boolean(opts.weighted);
+  replay(cards, w, (_p, recalled, c, i, s) => rows.push({ t: c.elapsed[i], s, recalled, k: weighted && c.wt ? c.wt[i] : 1 }), opts);
   const ll = (x) => {
     const k = Math.exp(x);
     let sum = -(x * x) / (2 * PRIOR_SD * PRIOR_SD);
     for (const r of rows) {
       const p = Math.min(1 - EPS, Math.max(EPS, forgettingCurve(r.t, r.s * k, w)));
-      sum += r.recalled ? Math.log(p) : Math.log(1 - p);
+      sum += r.k * (r.recalled ? Math.log(p) : Math.log(1 - p));
     }
     return sum;
   };
